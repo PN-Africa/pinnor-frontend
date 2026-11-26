@@ -1,0 +1,30 @@
+node_modules
+.next
+out
+build
+.env
+.env.local
+.DS_Store
+*.tsbuildinfo
+next-env.d.ts
+
+.vercel
+
+# Local development and backup files
+src-backup/
+swagger-ui-init.js
+booking-confirmation-code.txt
+pinnor-booking-files.txt
+
+# Environment secrets
+.env.*
+!.env.example
+
+# Logs
+*.log
+npm-debug.log*
+
+# Backup and temporary source files
+*.bak
+*.backup
+*.before-*
