@@ -1,4 +1,4 @@
-
+﻿
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
@@ -195,9 +195,9 @@ function getSlotId(result) {
 
 const STATUS_CLASS = {
   available: "border-[#9edfc0] bg-[#daf7e7] text-[#16834a]",
-  booked: "border-[#f5b2b2] bg-[#fee2e2] text-[#b91c1c]",
-  unpublished: "border-[#d1d5db] bg-[#e5e7eb] text-[#4b5563]",
-  blocked: "border-[#fdba74] bg-[#ffedd5] text-[#c2410c]",
+  booked: "border-[#fdba74] bg-[#ffedd5] text-[#c2410c]",
+  unpublished: "border-[#93c5fd] bg-[#dbeafe] text-[#1d4ed8]",
+  blocked: "border-[#d1d5db] bg-[#e5e7eb] text-[#4b5563]",
   unavailable: "border-[#d1d5db] bg-[#f3f4f6] text-[#6b7280]",
 };
 
@@ -237,7 +237,9 @@ function SlotStatusIcon({ status }) {
 // ============================================================
 
 export default function AvailabilityManagementPage() {
-  const live = usePinnorAdminData();
+  const live = usePinnorAdminData({
+    includeAllAvailability: true,
+  });
 
   const [selectedId, setSelectedId] = useState("");
   const [department, setDepartment] = useState("all");
@@ -355,9 +357,8 @@ export default function AvailabilityManagementPage() {
 
   // ----------------------------------------------------------
   // REAL BACKEND AVAILABILITY
-  // The current public GET /api/availability only exposes published,
-  // available slots. Other status colours appear if an authenticated
-  // admin listing is connected to live.availability in the future.
+  // Admin-only GET /api/availability/admin/all includes all slot states.
+  // Never assume the status or publication flag: use the real API fields.
   // ----------------------------------------------------------
 
   const slots = useMemo(() => {
@@ -632,12 +633,11 @@ export default function AvailabilityManagementPage() {
 
       {/* BACKEND DATA NOTICE */}
       <div className="mt-5 rounded-lg border border-[#c7e5d2] bg-[#f4fbf6] px-4 py-3 text-[13px] text-[#4b6e5a]">
-        The calendar uses each slot’s backend <code>status</code> and
-        <code> is_published</code> fields. The current public availability
-        endpoint only lists published, available slots, so booked, blocked,
-        and unpublished entries cannot appear until an authenticated Admin
-        endpoint supplies those records. Unknown publication states are
-        treated as unavailable, never as bookable.
+        This Admin calendar uses the backend <code>status</code> and
+        <code> is_published</code> fields from the authenticated availability
+        listing. Green is published and available, blue is unpublished,
+        orange is booked, and grey is blocked. Only green slots are bookable
+        by patients; unknown statuses are not bookable.
       </div>
 
       {notice && (

@@ -123,7 +123,7 @@ export default async function DoctorsPage({
     const activeServices = services.filter(
       (service) =>
         service?.id &&
-        service?.provider_id &&
+        (service?.provider_id || service?.providerId) &&
         isActive(service.status)
     );
 
@@ -134,9 +134,10 @@ export default async function DoctorsPage({
     const servicesByProvider = new Map();
 
     for (const service of activeServices) {
-      const providerKey = String(
-        service.provider_id
-      );
+      const ownerId =
+        service.provider_id || service.providerId;
+
+      const providerKey = String(ownerId);
 
       if (!servicesByProvider.has(providerKey)) {
         servicesByProvider.set(providerKey, []);
@@ -144,26 +145,24 @@ export default async function DoctorsPage({
 
       servicesByProvider.get(providerKey).push({
         id: service.id,
-        providerId: service.provider_id,
+        providerId: ownerId,
         name: service.name || "",
         description: service.description || "",
         durationMinutes:
-          service.duration_minutes ?? null,
+          service.duration_minutes ??
+          service.durationMinutes ??
+          null,
         status: service.status,
       });
     }
 
     // ========================================================
-    // ONLY PROVIDERS WITH ACTIVE SERVICES
+    // ACTIVE PROVIDERS WITH ACTIVE SERVICES
     // ========================================================
 
     doctors = providers
       .filter((provider) => {
-        if (!provider?.id) {
-          return false;
-        }
-
-        if (!isActive(provider.status)) {
+        if (!provider?.id || !isActive(provider.status)) {
           return false;
         }
 
@@ -172,21 +171,65 @@ export default async function DoctorsPage({
             String(provider.id)
           ) || [];
 
-        // Exclude providers whose services
-        // have all been deleted or deactivated.
         return providerServices.length > 0;
       })
-      .map((provider) => ({
-        id: provider.id,
-        name: provider.name || "",
-        specialty: provider.specialty || "",
-        bio: provider.bio || "",
-        status: provider.status,
-        services:
-          servicesByProvider.get(
-            String(provider.id)
-          ) || [],
-      }));
+      .map((provider) => {
+        const address =
+          typeof provider.address === "string"
+            ? provider.address.trim()
+            : "";
+
+        const image =
+          provider.image_url ||
+          provider.image ||
+          null;
+
+        return {
+          // Provider identity
+          id: provider.id,
+          name: provider.name || "",
+          specialty: provider.specialty || "",
+          speciality: provider.specialty || "",
+          bio: provider.bio || "",
+          description: provider.description || "",
+          email: provider.email || "",
+          phone: provider.phone || "",
+          status: provider.status,
+
+          // Real backend picture
+          image_url: image,
+          imageUrl: image,
+          image,
+
+          // Real backend location
+          address,
+          location: address,
+
+          // Fixed MVP facility
+          facilityId: "royal-medical-centre",
+          facilityName: "Royal Medical Center",
+          facility: "Royal Medical Center",
+
+          // Map coordinates
+          latitude: provider.latitude ?? null,
+          longitude: provider.longitude ?? null,
+
+          // Website
+          website: provider.website || "",
+
+          // Avoid inventing professional details
+          experience: "",
+          licenseNumber: "",
+          languages: [],
+          workingHours: [],
+
+          // Real active services
+          services:
+            servicesByProvider.get(
+              String(provider.id)
+            ) || [],
+        };
+      });
 
     // ========================================================
     // FILTER BY SELECTED PROVIDER
@@ -195,8 +238,7 @@ export default async function DoctorsPage({
     if (providerId) {
       doctors = doctors.filter(
         (doctor) =>
-          String(doctor.id) ===
-          String(providerId)
+          String(doctor.id) === String(providerId)
       );
     }
 
@@ -211,9 +253,7 @@ export default async function DoctorsPage({
           normalizeText(departmentId)
       );
 
-      // Preserve the previous behavior when
-      // a legacy frontend department ID does
-      // not match the backend specialty name.
+      // Preserve existing behavior for legacy department IDs.
       if (matched.length > 0) {
         doctors = matched;
       }
@@ -256,7 +296,7 @@ export default async function DoctorsPage({
       ) : (
         <DoctorResults
           doctors={doctors}
-          facilityName=""
+          facilityName="Royal Medical Center"
           departmentName=""
           returnTo={returnTo}
         />

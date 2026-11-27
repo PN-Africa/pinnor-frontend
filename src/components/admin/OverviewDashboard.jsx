@@ -18,6 +18,7 @@ const COLORS = {
   green: "#0eb55a",
   blue: "#21a8ed",
   orange: "#e0a044",
+  grey: "#98a2b3",
   red: "#cf321b",
 };
 
@@ -106,31 +107,18 @@ function bookingStatus(value) {
   return String(value || "pending").trim().toLowerCase();
 }
 
-function getLiveSlots(items) {
-  return items.map((item, index) => {
-    const rawStart =
-      item.start_at ||
-      item.startAt ||
-      item.start_time ||
-      item.startTime ||
-      item.starts_at ||
-      item.startsAt;
+function classifyAdminSlot(slot) {
+  const status = String(slot.status || "").trim().toLowerCase();
+  const published = slot.is_published ?? slot.isPublished;
 
-    const fromTimestamp =
-      typeof rawStart === "string" && /T\d{2}:\d{2}/.test(rawStart)
-        ? lagosParts(rawStart)
-        : null;
+  // A booked or blocked slot is never counted as available.
+  if (["booked", "reserved"].includes(status)) return "booked";
+  if (["blocked", "inactive"].includes(status)) return "blocked";
+  if (status === "unpublished" || published === false) return "unpublished";
+  if (["available", "published"].includes(status)) return "available";
 
-    const status = String(item.status || "available").toLowerCase();
-
-    return {
-      id: item.id || `backend-${index}`,
-      providerId: item.provider_id || item.providerId || item.provider?.id || "",
-      date: fromTimestamp?.date || dateKey(item.date || item.slot_date),
-      time: fromTimestamp?.time || normalizeTime(item.time || rawStart),
-      status,
-    };
-  });
+  // Unknown states must never inflate the available count.
+  return "other";
 }
 
 function StatusPill({ status }) {
@@ -297,7 +285,7 @@ function WeeklyChart({ dates, bookings, failed = false }) {
 const ACTIONS = [
   { label: "Add Provider", href: "/admin/providers/new" },
   { label: "Add Service", href: "/admin/services" },
-  { label: "Add Availability", href: "/admin/providers/select?mode=availability" },
+  { label: "Add Availability", href: "/admin/providers/new?mode=availability" },
   { label: "View Bookings", href: "/admin/bookings" },
   { label: "Publish Slot", href: "/admin/availability" },
 ];
@@ -307,6 +295,42 @@ export default function OverviewDashboard() {
   const adminBookings = usePinnorAdminAppointments();
   const rawAppointments = adminBookings.appointments || [];
   const [now, setNow] = useState(null);
+  const [adminAvailability, setAdminAvailability] = useState([]);
+  const [adminAvailabilityLoading, setAdminAvailabilityLoading] = useState(true);
+  const [adminAvailabilityError, setAdminAvailabilityError] = useState("");
+
+  // This read-only endpoint includes booked, unpublished and blocked slots.
+  // The public availability endpoint cannot produce an Admin status breakdown.
+  useEffect(() => {
+    const controller = new AbortController();
+
+    async function loadAdminAvailability() {
+      try {
+        const response = await fetch("/api/pinnor/admin/availability/all", {
+          method: "GET",
+          credentials: "same-origin",
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        const result = await response.json().catch(() => null);
+        if (!response.ok || result?.success !== true || !Array.isArray(result.data)) {
+          throw new Error(
+            result?.message || result?.error || "Unable to load Admin availability."
+          );
+        }
+        setAdminAvailability(result.data);
+        setAdminAvailabilityError("");
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        setAdminAvailabilityError(error?.message || "Unable to load Admin availability.");
+      } finally {
+        if (!controller.signal.aborted) setAdminAvailabilityLoading(false);
+      }
+    }
+
+    loadAdminAvailability();
+    return () => controller.abort();
+  }, []);
 
   useEffect(() => {
     setNow(new Date());
@@ -314,7 +338,6 @@ export default function OverviewDashboard() {
 
   const providers = Array.isArray(live.providers) ? live.providers : [];
   const services = Array.isArray(live.services) ? live.services : [];
-  const availability = Array.isArray(live.availability) ? live.availability : [];
 
   const providerMap = useMemo(
     () => new Map(providers.map((provider) => [String(provider.id), provider])),
@@ -345,18 +368,13 @@ export default function OverviewDashboard() {
     [rawAppointments, providerMap, serviceMap]
   );
 
-  const slots = useMemo(() => getLiveSlots(availability), [availability]);
-
   const slotCounts = useMemo(() => {
-    const counts = { available: 0, unpublished: 0, booked: 0 };
-    slots.forEach((slot) => {
-      const raw = String(slot.status || "available").toLowerCase();
-      if (raw === "booked" || raw === "reserved") counts.booked += 1;
-      else if (raw === "unpublished" || raw === "blocked" || raw === "inactive") counts.unpublished += 1;
-      else counts.available += 1;
-    });
+    const counts = { available: 0, unpublished: 0, booked: 0, blocked: 0, other: 0 };
+    for (const slot of adminAvailability) {
+      counts[classifyAdminSlot(slot)] += 1;
+    }
     return counts;
-  }, [slots]);
+  }, [adminAvailability]);
 
   const bookingCounts = useMemo(() => {
     const counts = { confirmed: 0, completed: 0, cancelled: 0, other: 0 };
@@ -381,6 +399,8 @@ export default function OverviewDashboard() {
     { name: "Available", value: slotCounts.available, color: COLORS.green },
     { name: "Unpublished", value: slotCounts.unpublished, color: COLORS.blue },
     { name: "Booked", value: slotCounts.booked, color: COLORS.orange },
+    ...(slotCounts.blocked ? [{ name: "Blocked", value: slotCounts.blocked, color: COLORS.grey }] : []),
+    ...(slotCounts.other ? [{ name: "Other", value: slotCounts.other, color: "#64748b" }] : []),
   ];
 
   const recent = useMemo(
@@ -409,21 +429,22 @@ export default function OverviewDashboard() {
 
   const greeting = hour === null ? "Welcome" : hour < 12 ? "Good Morning" : hour < 17 ? "Good Afternoon" : "Good Evening";
 
-  const fetching = live.loading || adminBookings.loading;
+  const fetching = live.loading || adminBookings.loading || adminAvailabilityLoading;
   const apiIssues = Boolean(
     live.error ||
     adminBookings.error ||
+    adminAvailabilityError ||
     Object.values(live.errors || {}).some(Boolean)
   );
 
   const bookingDataFailed = Boolean(adminBookings.error);
-  const availabilityFailed = Boolean(live.errors?.availability);
+  const availabilityFailed = Boolean(adminAvailabilityError);
   const showAnalytics = true;
 
   return (
     <main className="mx-auto w-full max-w-[1500px] px-5 py-8 sm:px-7 lg:px-9">
       <header>
-        <h1 className="text-[27px] font-bold text-[#171717]">{greeting}, Admin <span aria-hidden="true">👋</span></h1>
+        <h1 className="text-[27px] font-bold text-[#171717]">{greeting}, Admin <span aria-hidden="true"></span></h1>
         <p className="mt-1 text-[14px] tracking-[0.3px] text-[#555]">
           {showAnalytics ? "Here's what is happening with Pinnor today." : "Set up your first slots to start receiving bookings."}
         </p>
@@ -454,7 +475,7 @@ export default function OverviewDashboard() {
         />
         <SummaryCard
           title="Available Slots"
-          count={fetching || availabilityFailed ? "—" : slotCounts.available}
+          count={adminAvailabilityLoading || availabilityFailed ? "—" : slotCounts.available}
           footer="Publish a slot"
           href="/admin/availability"
           icon={CalendarDays}
@@ -480,8 +501,8 @@ export default function OverviewDashboard() {
             />
             <DoughnutCard
               title="Slots by availability"
-              subtitle={availabilityFailed ? "Backend availability data unavailable" : "Backend availability records"}
-              values={availabilityFailed ? slotSegments.map((segment) => ({ ...segment, value: 0 })) : slotSegments}
+              subtitle={availabilityFailed ? "Admin availability data unavailable" : adminAvailabilityLoading ? "Loading all Admin availability records..." : "All Admin availability records"}
+              values={availabilityFailed || adminAvailabilityLoading ? slotSegments.map((segment) => ({ ...segment, value: 0 })) : slotSegments}
             />
           </div>
 
@@ -575,7 +596,7 @@ export default function OverviewDashboard() {
       </section>
 
       <p className="mt-4 text-[11px] leading-5 text-[#888]">
-        Dashboard figures use live backend appointments, providers, services and availability. Weekly booking activity is based on backend creation timestamps where available.
+        Dashboard figures use live backend appointments, providers, services and Admin availability. Weekly booking activity is based on backend creation timestamps where available.
       </p>
     </main>
   );

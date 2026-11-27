@@ -493,7 +493,7 @@ export default function AvailabilityManager() {
           </button>
 
           <Link
-            href="/admin/providers/select?mode=availability"
+            href="/admin/providers/new?mode=availability"
             className="inline-flex h-[48px] shrink-0 items-center justify-center gap-2 rounded-[9px] bg-[#08ae4d] px-7 text-[17px] font-semibold text-white transition hover:bg-[#079944]"
           >
             <Plus className="size-5" strokeWidth={2.5} />
@@ -748,22 +748,28 @@ export default function AvailabilityManager() {
               <div className="flex items-start justify-between gap-5">
                 <div className="flex items-center gap-4">
                   <div className="flex size-[62px] shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#e7f7ed]">
-                    {selectedProvider.image ||
-                    selectedProvider.avatar ? (
-                      <img
-                        src={
-                          selectedProvider.image ||
-                          selectedProvider.avatar
-                        }
-                        alt={getRecordName(selectedProvider)}
-                        className="h-full w-full object-cover"
-                      />
-                    ) : (
-                      <span className="text-[20px] font-bold text-[#228a51]">
-                        {initials(getRecordName(selectedProvider))}
-                      </span>
-                    )}
-                  </div>
+  {(
+    selectedProvider.image_url ||
+    selectedProvider.imageUrl ||
+    selectedProvider.image ||
+    selectedProvider.avatar
+  ) ? (
+    <img
+      src={
+        selectedProvider.image_url ||
+        selectedProvider.imageUrl ||
+        selectedProvider.image ||
+        selectedProvider.avatar
+      }
+      alt={getRecordName(selectedProvider)}
+      className="h-full w-full object-cover"
+    />
+  ) : (
+    <span className="text-[20px] font-bold text-[#228a51]">
+      {initials(getRecordName(selectedProvider))}
+    </span>
+  )}
+</div>
 
                   <div>
                     <h2 className="text-[21px] font-bold text-black">
@@ -780,7 +786,7 @@ export default function AvailabilityManager() {
                 </div>
 
                 <Link
-                  href="/admin/providers/select?mode=availability"
+                  href="/admin/providers/new?mode=availability"
                   className="mt-2 text-[15px] text-[#0cad4a] hover:underline"
                 >
                   Change

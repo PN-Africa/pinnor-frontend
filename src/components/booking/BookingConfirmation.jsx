@@ -143,7 +143,7 @@ export default function BookingConfirmation() {
   //
   // confirmBooking(reference, receipt) must
   // store backendConfirmed and backendReference
-  // only after Kelvin's backend succeeds.
+  // only after the backend succeeds.
 
   const provider = booking?.provider || null;
   const patient = booking?.patient || null;
@@ -173,9 +173,9 @@ export default function BookingConfirmation() {
   // ==========================================================
 
   // Use provider information previously loaded
-  // from Kelvin's API and saved in BookingContext.
+  // from the backend and saved in BookingContext.
   //
-  // Do not call getProviderById() or use mock-data.
+  // Do not call getProviderById() or use mock data.
 
   const providerName =
     cleanString(provider?.name);
@@ -187,26 +187,6 @@ export default function BookingConfirmation() {
     cleanString(provider?.facilityName) ||
     cleanString(provider?.facility?.name) ||
     cleanString(provider?.facility);
-
-  // ==========================================================
-  // EMAIL STATUS
-  // ==========================================================
-
-  // Email notifications should only be claimed
-  // when an actual backend result confirms them.
-
-  const emailStatus =
-    booking?.emailStatus || null;
-
-  const emailAddress =
-    cleanString(patient?.email);
-
-  const emailMessage =
-    emailStatus === "accepted"
-      ? `Your confirmation email has been queued for delivery${emailAddress ? ` to ${emailAddress}` : ""}.`
-      : emailStatus === "failed"
-        ? "Your appointment is confirmed."
-        : "Your appointment is confirmed.";
 
   // ==========================================================
   // COPY REFERENCE
@@ -310,20 +290,6 @@ export default function BookingConfirmation() {
               below. Please keep your booking
               reference safe.
             </p>
-
-            {/* EMAIL STATUS */}
-            <div className="mt-4 rounded-[10px] border border-[#b8dfc5] bg-white px-4 py-3">
-              <p className="text-[14px] font-semibold text-[#07863a]">
-                Booking confirmation email
-              </p>
-
-              <p
-                role="status"
-                className="mt-1 text-[13px] leading-6 text-[#555]"
-              >
-                {emailMessage}
-              </p>
-            </div>
           </div>
         </div>
       </section>

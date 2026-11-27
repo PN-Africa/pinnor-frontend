@@ -7,6 +7,10 @@ import {
   useState,
 } from "react";
 
+// ============================================================
+// PINNOR ADMIN RESOURCES
+// ============================================================
+
 const RESOURCES = [
   "providers",
   "services",
@@ -19,20 +23,43 @@ const EMPTY_DATA = {
   availability: [],
 };
 
+// ============================================================
+// FETCH RESOURCE
+// ============================================================
+
 async function fetchResource(
   resource,
   signal,
-  includeInactiveProviders = false,
-  includeInactiveServices = false
+  {
+    includeInactiveProviders = false,
+    includeInactiveServices = false,
+    includeAllAvailability = false,
+  } = {}
 ) {
   let endpoint = `/api/pinnor/${resource}`;
 
-  if (resource === "providers" && includeInactiveProviders) {
+  // Admin providers: active and inactive
+  if (
+    resource === "providers" &&
+    includeInactiveProviders
+  ) {
     endpoint = "/api/pinnor/admin/providers";
   }
 
-  if (resource === "services" && includeInactiveServices) {
+  // Admin services: active and inactive
+  if (
+    resource === "services" &&
+    includeInactiveServices
+  ) {
     endpoint = "/api/pinnor/admin/services";
+  }
+
+  // Admin availability: all slot statuses
+  if (
+    resource === "availability" &&
+    includeAllAvailability
+  ) {
+    endpoint = "/api/pinnor/admin/availability";
   }
 
   const response = await fetch(endpoint, {
@@ -69,18 +96,31 @@ async function fetchResource(
   return result.data;
 }
 
+// ============================================================
+// PINNOR ADMIN DATA HOOK
+// ============================================================
+
 export function usePinnorAdminData({
   includeInactiveProviders = false,
   includeInactiveServices = false,
+  includeAllAvailability = false,
 } = {}) {
   const [data, setData] = useState(EMPTY_DATA);
   const [errors, setErrors] = useState({});
   const [loading, setLoading] = useState(true);
   const [revision, setRevision] = useState(0);
 
+  // ==========================================================
+  // REFRESH DATA
+  // ==========================================================
+
   const refresh = useCallback(() => {
     setRevision((current) => current + 1);
   }, []);
+
+  // ==========================================================
+  // LOAD BACKEND DATA
+  // ==========================================================
 
   useEffect(() => {
     const controller = new AbortController();
@@ -91,12 +131,11 @@ export function usePinnorAdminData({
 
       const results = await Promise.allSettled(
         RESOURCES.map((resource) =>
-          fetchResource(
-            resource,
-            controller.signal,
+          fetchResource(resource, controller.signal, {
             includeInactiveProviders,
-            includeInactiveServices
-          )
+            includeInactiveServices,
+            includeAllAvailability,
+          })
         )
       );
 
@@ -128,11 +167,14 @@ export function usePinnorAdminData({
 
     load();
 
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+    };
   }, [
     revision,
     includeInactiveProviders,
     includeInactiveServices,
+    includeAllAvailability,
   ]);
 
   return {

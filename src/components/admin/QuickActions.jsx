@@ -26,7 +26,7 @@ const ACTIONS = [
   {
     title: "Add Availability",
     description: "Set available appointment dates and times",
-    href: "/admin/providers/select?mode=availability",
+    href: "/admin/providers/new?mode=availability",
     icon: CalendarPlus,
     iconWrap: "bg-[#ffd6ed]",
     iconColor: "text-[#c13b8a]",

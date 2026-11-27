@@ -1,4 +1,4 @@
-
+﻿
 "use client";
 
 import Link from "next/link";
@@ -917,10 +917,17 @@ export default function AppointmentAvailability({
     .join("")
     .toUpperCase();
 
+  // The public providers API returns the saved address as `address`.
+  // Do not substitute the facility name for a missing street address.
   const location =
-    provider?.location ||
-    provider?.facilityName ||
-    provider?.facility ||
+    provider?.address?.trim() ||
+    provider?.location?.trim() ||
+    null;
+
+  const providerImage =
+    provider?.image_url ||
+    provider?.imageUrl ||
+    provider?.image ||
     null;
 
   const experience =
@@ -958,7 +965,7 @@ export default function AppointmentAvailability({
   // ==========================================================
 
   return (
-    <main className="bg-white pb-4 pt-10 sm:pt-14">
+    <main className="bg-white pb-4 pt-[125px] sm:pt-[140px]">
       <div className="site-frame">
 
         {/* DOCTOR PROFILE CARD */}
@@ -966,9 +973,9 @@ export default function AppointmentAvailability({
           <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
 
             <div className="flex size-[82px] shrink-0 items-center justify-center overflow-hidden rounded-[7px] bg-[#e7f8ed] text-[24px] font-bold text-[#0cad4a]">
-              {provider?.image ? (
+              {providerImage ? (
                 <img
-                  src={provider.image}
+                  src={providerImage}
                   alt={doctorName}
                   className="h-full w-full object-cover"
                 />

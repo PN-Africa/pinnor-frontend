@@ -22,7 +22,7 @@ import {
 import Footer from "@/components/layout/Footer";
 import ScrollToHash from "@/components/common/ScrollToHash";
 import FindCareDirectory from "@/components/care/FindCareDirectory";
-import LiveProvidersSection from "@/components/care/LiveProvidersSection";
+
 
 import {
   MOCK_FACILITIES,
@@ -403,7 +403,7 @@ export default function FindCarePage() {
         <FindCareDirectory />
 
         {/* LIVE BACKEND PROVIDERS */}
-        <LiveProvidersSection />
+
 
         {/* SUPPORT */}
         <section className="site-frame pb-12 sm:pb-16">

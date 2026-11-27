@@ -15,13 +15,9 @@ import {
   UserRound,
 } from "lucide-react";
 
-import {
-  MOCK_DEPARTMENTS,
-  MOCK_FACILITIES,
-  MOCK_PROVIDERS,
-} from "@/lib/mock-data";
-
-import { useMockDirectory } from "@/lib/provider-store";
+// Department IDs are retained sole
+// ly for the existing booking category links.
+import { MOCK_DEPARTMENTS } from "@/lib/mock-data";
 
 const FACILITY_ID = "royal-medical-centre";
 
@@ -117,14 +113,6 @@ function isActive(record) {
   );
 }
 
-function isVisibleDoctor(record) {
-  return (
-    String(record?.status || "Active")
-      .trim()
-      .toLowerCase() === "active"
-  );
-}
-
 function serviceCategory(service) {
   return String(service?.category || service?.name || "").trim();
 }
@@ -173,6 +161,49 @@ function useLiveServices() {
   return { services, loading, error };
 }
 
+// The public providers proxy must return { success: true, data: [...] }.
+// It should forward GET /api/providers, which only returns active providers.
+// Do not replace failed live requests with the old mock doctor directory.
+function useLiveProviders() {
+  const [providers, setProviders] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    const controller = new AbortController();
+
+    async function load() {
+      try {
+        const response = await fetch("/api/public/providers", {
+          method: "GET",
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        const result = await response.json().catch(() => null);
+        if (!response.ok || result?.success !== true || !Array.isArray(result.data)) {
+          throw new Error(result?.message || result?.error || "Unable to load providers.");
+        }
+        if (!controller.signal.aborted) {
+          setProviders(result.data.filter((provider) => provider?.id && isActive(provider)));
+          setError("");
+        }
+      } catch (err) {
+        if (!controller.signal.aborted) {
+          setProviders([]);
+          setError(err?.message || "Unable to load providers.");
+        }
+      } finally {
+        if (!controller.signal.aborted) setLoading(false);
+      }
+    }
+
+    load();
+    return () => controller.abort();
+  }, []);
+
+  return { providers, loading, error };
+}
+
 function providerMatchesCategory(provider, category) {
   const wanted = categoryKey(category);
 
@@ -195,37 +226,6 @@ function providerMatchesCategory(provider, category) {
   return values.some(
     (value) => categoryKey(value) === wanted
   );
-}
-
-function getCurrentServices(provider, serviceMap) {
-  if (!Array.isArray(provider.services)) return [];
-
-  return provider.services
-    .map((assigned) => {
-      // Old string-only services cannot be verified against the backend.
-      if (!assigned || typeof assigned !== "object") return null;
-
-      const serviceId = String(assigned.id || assigned.serviceId || "");
-      const current = serviceMap.get(serviceId);
-      if (!current || !isActive(current)) return null;
-
-      // Don't display a service assigned to another real provider.
-      if (
-        current.provider_id &&
-        String(current.provider_id) !== String(provider.id)
-      ) {
-        return null;
-      }
-
-      return {
-        ...assigned,
-        id: current.id,
-        name: current.name,
-        category: current.category || assigned.category,
-        status: current.status,
-      };
-    })
-    .filter(Boolean);
 }
 
 function Initials({ name }) {
@@ -318,9 +318,9 @@ function SpecialistCard({ provider, facilityName }) {
   return (
     <article className="flex min-h-[132px] items-center gap-3 overflow-hidden rounded-[13px] border border-[#bcd8ca] bg-[#e9fff4] p-3 shadow-[inset_0_2px_4px_rgba(0,0,0,0.12)] transition hover:border-[#0cad4a] hover:shadow-md sm:gap-4">
       <div className="flex size-[96px] shrink-0 items-center justify-center overflow-hidden rounded-[12px] border border-[#d5eee1] bg-[#ecfff5] sm:size-[105px]">
-        {provider.image ? (
+        {(provider.image_url || provider.image) ? (
           <img
-            src={provider.image}
+            src={provider.image_url || provider.image}
             alt={provider.name}
             className="h-full w-full object-cover object-top"
           />
@@ -341,9 +341,11 @@ function SpecialistCard({ provider, facilityName }) {
         </p>
 
         <p className="mt-2 text-[12px] leading-4 text-[#777] sm:text-[13px]">
-          {facilityName ||
-            provider.location ||
-            "Location not specified"}
+          {facilityName || "Royal Medical Center"}
+        </p>
+
+        <p className="mt-1 text-[12px] leading-4 text-[#777] sm:text-[13px]">
+          {provider.address || provider.location || "Address not yet provided"}
         </p>
 
         {serviceNames.length > 0 && (
@@ -365,89 +367,44 @@ function SpecialistCard({ provider, facilityName }) {
 }
 
 // ============================================================
-// FIND CARE â€” LIVE DIRECTORY
+// FIND CARE — LIVE DIRECTORY
 // ============================================================
 
 export default function FindCareDirectory() {
-  const { items, overrides } = useMockDirectory();
+  const {
+    providers: activeProviders,
+    loading: providersLoading,
+    error: providersError,
+  } = useLiveProviders();
   const {
     services: activeServices,
     loading: servicesLoading,
     error: servicesError,
   } = useLiveServices();
 
-  const serviceMap = useMemo(
-    () =>
-      new Map(
-        activeServices.map((service) => [
-          String(service.id),
-          service,
-        ])
-      ),
-    [activeServices]
-  );
-
-  // ==========================================================
-  // COMBINE DEFAULT AND ADMIN-CREATED DOCTORS
-  // ==========================================================
-
+  // All providers shown here come from the public backend, never local mock data.
+  // Link only the services whose backend provider ID matches this doctor.
   const doctors = useMemo(() => {
-    const directory = new Map();
-
-    // Original Figma doctors for Royal Medical Centre.
-    MOCK_PROVIDERS
-      .filter(
-        (provider) =>
-          provider.facilityId === FACILITY_ID &&
-          !String(provider.id).startsWith("provider-")
-      )
-      .forEach((provider) => {
-        const updated = {
-          ...provider,
-          ...(overrides[provider.id] || {}),
-        };
-
-        if (!isVisibleDoctor(updated)) return;
-
-        directory.set(updated.id, {
-          ...updated,
-          services: getCurrentServices(
-            updated,
-            serviceMap
-          ),
-        });
+    return activeProviders.map((provider) => {
+      const providerId = String(provider.id);
+      const services = activeServices.filter((service) => {
+        const owner = service.provider_id ?? service.providerId ?? service.provider?.id;
+        return owner != null && String(owner) === providerId;
       });
 
-    // Doctors added by administrators.
-    items
-      .filter(
-        (item) =>
-          item.type !== "Facility" &&
-          item.facility !== true &&
-          isVisibleDoctor(item)
-      )
-      .forEach((provider) => {
-        directory.set(provider.id, {
-          ...provider,
-          services: getCurrentServices(
-            provider,
-            serviceMap
-          ),
-        });
-      });
+      return {
+        ...provider,
+        image: provider.image_url || provider.image || null,
+        address: provider.address || "",
+        location: provider.address || "",
+        facilityId: FACILITY_ID,
+        facilityName: "Royal Medical Center",
+        services,
+      };
+    });
+  }, [activeProviders, activeServices]);
 
-    return [...directory.values()];
-  }, [items, overrides, serviceMap]);
-
-  const royalDoctors = doctors.filter(
-    (provider) =>
-      provider.facilityId === FACILITY_ID
-  );
-
-  const otherDoctors = doctors.filter(
-    (provider) =>
-      provider.facilityId !== FACILITY_ID
-  );
+  const royalDoctors = doctors;
 
   // ==========================================================
   // ADD NEW ACTIVE SERVICE CATEGORIES TO THE FIGMA CARDS
@@ -487,26 +444,7 @@ export default function FindCareDirectory() {
     return result;
   }, [activeServices]);
 
-  // ==========================================================
-  // FACILITY LOOKUP
-  // ==========================================================
-
-  function getFacilityName(provider) {
-    if (provider.facilityName) {
-      return provider.facilityName;
-    }
-
-    const facility = [
-      ...MOCK_FACILITIES,
-      ...items.filter(
-        (item) => item.type === "Facility"
-      ),
-    ].find(
-      (item) => item.id === provider.facilityId
-    );
-
-    return facility?.name || provider.location || "";
-  }
+  // The MVP uses one fixed display facility; this is not a backend facility record.
 
   const doctorGrid =
     "mt-6 grid gap-6 sm:grid-cols-2 lg:grid-cols-3 lg:gap-x-8 lg:gap-y-8";
@@ -627,36 +565,23 @@ export default function FindCareDirectory() {
               <SpecialistCard
                 key={doctor.id}
                 provider={doctor}
-                facilityName={getFacilityName(doctor)}
+                facilityName="Royal Medical Center"
               />
             ))}
           </div>
         )}
 
-        {otherDoctors.length > 0 && (
-          <div className="mt-10">
-            <h3 className="text-[22px] font-bold text-[#222]">
-              More Healthcare Providers on Pinnor
-            </h3>
-
-            <p className="mt-1 text-[14px] text-[#777]">
-              Explore additional healthcare providers
-              added to the platform.
-            </p>
-
-            <div className={doctorGrid}>
-              {otherDoctors.map((doctor) => (
-                <SpecialistCard
-                  key={doctor.id}
-                  provider={doctor}
-                  facilityName={getFacilityName(doctor)}
-                />
-              ))}
-            </div>
-          </div>
+        {providersError && (
+          <p role="alert" className="mt-6 text-[13px] text-red-600">
+            Providers are temporarily unavailable. Please refresh the page.
+          </p>
         )}
 
-        {doctors.length === 0 && (
+        {providersLoading && (
+          <p className="mt-6 text-[13px] text-[#777]">Loading specialists...</p>
+        )}
+
+        {!providersLoading && !providersError && doctors.length === 0 && (
           <div className="mt-6 rounded-[12px] border border-[#dce8e0] bg-[#f6faf7] px-5 py-10 text-center">
             <p className="text-[15px] text-[#666]">
               No specialist profiles are currently available.

@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 import ProviderServicesStep from "./ProviderServicesStep";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -68,6 +68,8 @@ const INITIAL = {
   state: "",
   country: "Nigeria",
   mapLocation: "",
+  latitude: "",
+  longitude: "",
   facilityId: "",
   serviceProviderId: "",
   serviceTemplateId: "",
@@ -153,6 +155,21 @@ function endTimeForSlot(start, duration) {
   const minutes = String(total % 60).padStart(2, "0");
   return `${hours}:${minutes}`;
 }
+function normalizeWebsite(value) {
+  const trimmed = String(value || "").trim();
+  if (!trimmed) return null;
+  return /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+}
+
+function coordinatesFromForm(form) {
+  const latitude = String(form.latitude ?? "").trim();
+  const longitude = String(form.longitude ?? "").trim();
+  return {
+    latitude: latitude === "" ? null : Number(latitude),
+    longitude: longitude === "" ? null : Number(longitude),
+  };
+}
+
 function getCreatedId(result) {
   return (
     result?.data?.id ||
@@ -200,6 +217,10 @@ export default function ProviderForm() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [imagePreview, setImagePreview] = useState("");
+  const [imageFile, setImageFile] = useState(null);
+  // Tracks the actual File object successfully uploaded for this provider.
+  // A retry must not recreate the provider or re-upload the same picture.
+  const uploadedImageRef = useRef(null);
   const [mapSearch, setMapSearch] = useState("");
   const [mapPreview, setMapPreview] = useState("");
   const [showDates, setShowDates] = useState(false);
@@ -274,7 +295,9 @@ export default function ProviderForm() {
     form.country,
   ].filter(Boolean).join(", ");
   const mapQuery =
-    mapPreview || address || "Victoria Island, Lagos, Nigeria";
+    form.latitude.trim() && form.longitude.trim()
+      ? `${form.latitude.trim()},${form.longitude.trim()}`
+      : mapPreview || address || "Victoria Island, Lagos, Nigeria";
   const mapUrl =
     `https://maps.google.com/maps?q=${encodeURIComponent(mapQuery)}&output=embed`;
   function change(event) {
@@ -301,6 +324,7 @@ export default function ProviderForm() {
       event.target.value = "";
       return;
     }
+    setImageFile(file);
     setImagePreview(URL.createObjectURL(file));
     setError("");
   }
@@ -394,6 +418,29 @@ export default function ProviderForm() {
       if (!form.mapLocation.trim()) {
         return "Search your location on the map.";
       }
+      const website = normalizeWebsite(form.website);
+      if (website) {
+        try {
+          const parsed = new URL(website);
+          if (!parsed.hostname || !["http:", "https:"].includes(parsed.protocol)) {
+            return "Enter a valid website URL.";
+          }
+        } catch {
+          return "Enter a valid website URL.";
+        }
+      }
+      const latText = form.latitude.trim();
+      const lonText = form.longitude.trim();
+      if (Boolean(latText) !== Boolean(lonText)) {
+        return "Enter both latitude and longitude, or leave both blank.";
+      }
+      const { latitude, longitude } = coordinatesFromForm(form);
+      if (latText && (!Number.isFinite(latitude) || latitude < -90 || latitude > 90)) {
+        return "Latitude must be a number between -90 and 90.";
+      }
+      if (lonText && (!Number.isFinite(longitude) || longitude < -180 || longitude > 180)) {
+        return "Longitude must be a number between -180 and 180.";
+      }
     }
     if (step === 3) {
   if (!form.serviceName.trim()) {
@@ -480,9 +527,16 @@ async function createProvider(userId) {
       bio: form.bio.trim() || null,
       email: form.email.trim(),
       phone: form.phone.trim(),
+      address,
+      description: form.bio.trim() || null,
+      website: normalizeWebsite(form.website),
+      ...coordinatesFromForm(form),
+      // The image is uploaded separately via multipart/form-data after
+      // the backend returns the newly created provider ID.
     },
   });
   const providerId = getCreatedId(result);
+  console.log("CREATED PROVIDER ID:", providerId);
   if (!providerId) {
     throw new Error(
       "The provider was created, but the API response did not include a provider ID. Please check the Providers page before retrying."
@@ -491,6 +545,34 @@ async function createProvider(userId) {
   setCreatedProviderId(providerId);
   return providerId;
 }
+  async function uploadProviderImage(providerId) {
+    if (!imageFile || uploadedImageRef.current === imageFile) return;
+
+    const uploadData = new FormData();
+    uploadData.append("image", imageFile, imageFile.name);
+
+    const response = await fetch(
+      `/api/pinnor/admin/providers/${encodeURIComponent(providerId)}/image`,
+      {
+        method: "POST",
+        credentials: "same-origin",
+        body: uploadData,
+        cache: "no-store",
+      }
+    );
+
+    const result = await response.json().catch(() => null);
+    if (!response.ok || result?.success !== true) {
+      throw new Error(
+        result?.message ||
+        result?.error ||
+        `Profile picture upload failed (HTTP ${response.status}).`
+      );
+    }
+
+    uploadedImageRef.current = imageFile;
+  }
+
   async function createService(providerId) {
     if (createdServiceId) return createdServiceId;
     const result = await pinnorAdminMutation({
@@ -672,7 +754,13 @@ async function save() {
       );
     }
     // =====================================================
-    // STEP 3: CREATE OR REUSE SERVICE
+    // STEP 3: UPLOAD THE CHOSEN PROFILE PICTURE (IF ANY)
+    // The provider ID is reused on retry; no duplicate is created.
+    // =====================================================
+    currentStage = "image";
+    await uploadProviderImage(providerId);
+    // =====================================================
+    // STEP 4: CREATE OR REUSE SERVICE
     // =====================================================
     currentStage = "service";
     serviceId = await createService(providerId);
@@ -707,6 +795,11 @@ async function save() {
       setError(
         `Provider creation failed: ${reason}. ` +
           "Check the Providers list before retrying."
+      );
+    } else if (currentStage === "image") {
+      setError(
+        `Provider saved successfully, but profile picture upload failed: ${reason}. ` +
+          "Retry Save on this page to upload the picture without creating another provider."
       );
     } else if (currentStage === "service") {
       setError(
@@ -906,6 +999,9 @@ save();
                       )}
                     </button>
                     <p className="mt-2 text-[12px] text-[#888]">
+                      {imageFile
+                        ? "This picture will be uploaded after the provider is created."
+                        : "Optional. JPG or PNG, maximum 2 MB."}
                     </p>
                   </div>
                 </div>
@@ -1084,7 +1180,34 @@ save();
                   >
                     Open in Google Maps
                   </a>
-                  <p className="mt-2 text-[12px] text-[#888]">
+                  <div className="mt-5 grid gap-4 sm:grid-cols-2">
+                    <Input
+                      label="Latitude (Optional)"
+                      name="latitude"
+                      type="number"
+                      step="any"
+                      min="-90"
+                      max="90"
+                      value={form.latitude}
+                      onChange={change}
+                      placeholder="e.g. 6.4550"
+                    />
+                    <Input
+                      label="Longitude (Optional)"
+                      name="longitude"
+                      type="number"
+                      step="any"
+                      min="-180"
+                      max="180"
+                      value={form.longitude}
+                      onChange={change}
+                      placeholder="e.g. 3.3841"
+                    />
+                  </div>
+                  <p className="mt-2 text-[12px] text-[#777]">
+                    Map search previews the address; it does not determine exact
+                    coordinates. Enter latitude and longitude together if known.
+                    These coordinates are saved to the provider record.
                   </p>
                 </div>
               </div>

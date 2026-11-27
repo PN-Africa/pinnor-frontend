@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -37,11 +37,10 @@ function StatusBadge({ status }) {
 
   return (
     <span
-      className={`inline-flex min-w-[78px] items-center justify-center rounded-full px-3 py-1.5 text-[13px] font-medium shadow-[inset_0_2px_4px_rgba(0,0,0,0.08)] ${
-        active
+      className={`inline-flex min-w-[78px] items-center justify-center rounded-full px-3 py-1.5 text-[13px] font-medium shadow-[inset_0_2px_4px_rgba(0,0,0,0.08)] ${active
           ? "bg-[#d7f7e2] text-[#08a94c]"
           : "bg-[#fff0dd] text-[#c78725]"
-      }`}
+        }`}
     >
       {String(status || "Active").replace(/^./, (letter) => letter.toUpperCase())}
     </span>
@@ -80,11 +79,16 @@ function toLiveProviderRow(provider) {
     type: "Healthcare Provider",
     speciality: provider.specialty || provider.speciality || "",
     bio: provider.bio || "",
+    description: provider.description || "",
     email: provider.email || "",
     phone: provider.phone || "",
-    location: provider.location || "",
+    address: provider.address || "",
+    website: provider.website || "",
+    latitude: provider.latitude ?? null,
+    longitude: provider.longitude ?? null,
+    location: provider.address || provider.location || "",
     status: provider.status || "active",
-    image: provider.image || null,
+    image: provider.image_url || provider.image || null,
     facility: false,
     source: "live",
   };
@@ -101,7 +105,24 @@ export default function ProvidersTable() {
   const [editingProvider, setEditingProvider] = useState(null);
   const [editSaving, setEditSaving] = useState(false);
   const [editError, setEditError] = useState("");
-  const [editForm, setEditForm] = useState({ name: "", specialty: "", bio: "", email: "", phone: "" });
+  const [editImageFile, setEditImageFile] = useState(null);
+  const [editImagePreview, setEditImagePreview] = useState("");
+  const [editDetailsSaved, setEditDetailsSaved] = useState(false);
+  const [editPhase, setEditPhase] = useState("");
+  const editFileInputRef = useRef(null);
+
+  // Release each browser preview when it is replaced or the modal closes.
+  useEffect(() => {
+    return () => {
+      if (editImagePreview.startsWith("blob:")) {
+        URL.revokeObjectURL(editImagePreview);
+      }
+    };
+  }, [editImagePreview]);
+  const [editForm, setEditForm] = useState({
+    name: "", specialty: "", bio: "", email: "", phone: "",
+    address: "", description: "", website: "", latitude: "", longitude: "",
+  });
   const [providerToDelete, setProviderToDelete] = useState(null);
   const cancelDeleteRef = useRef(null);
   const [actionError, setActionError] = useState("");
@@ -127,7 +148,7 @@ export default function ProvidersTable() {
       {
         id: "pinnor-mvp-royal-medical-center",
         name: "Royal Medical Center",
-        subtitle: "Primary facility · Single-facility MVP",
+        subtitle: "Primary facility·",
         type: "Facility",
         speciality: "—",
         bio: "",
@@ -198,12 +219,21 @@ export default function ProvidersTable() {
     setActionError("");
     setActionSuccess("");
     setEditError("");
+    setEditImageFile(null);
+    setEditImagePreview("");
+    setEditDetailsSaved(false);
+    setEditPhase("");
     setEditForm({
       name: provider.name,
       specialty: provider.speciality,
       bio: provider.bio,
       email: provider.email,
       phone: provider.phone,
+      address: provider.address || "",
+      description: provider.description || "",
+      website: provider.website || "",
+      latitude: provider.latitude == null ? "" : String(provider.latitude),
+      longitude: provider.longitude == null ? "" : String(provider.longitude),
     });
     setEditingProvider(provider);
   }
@@ -211,7 +241,59 @@ export default function ProvidersTable() {
   function cancelEdit() {
     if (editSaving) return;
     setEditingProvider(null);
+    setEditImageFile(null);
+    setEditImagePreview("");
+    setEditDetailsSaved(false);
+    setEditPhase("");
     setEditError("");
+  }
+
+  function chooseEditImage(event) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+
+    if (!["image/jpeg", "image/png"].includes(file.type)) {
+      setEditError("Choose a JPG or PNG image.");
+      event.target.value = "";
+      return;
+    }
+
+    if (file.size === 0 || file.size > 2 * 1024 * 1024) {
+      setEditError("Choose an image between 1 byte and 2 MB.");
+      event.target.value = "";
+      return;
+    }
+
+    setEditImageFile(file);
+    setEditImagePreview(URL.createObjectURL(file));
+    setEditError("");
+    event.target.value = "";
+  }
+
+  async function uploadEditImage(providerId, imageFile) {
+    const data = new FormData();
+    data.append("image", imageFile, imageFile.name);
+
+    const response = await fetch(
+      `/api/pinnor/admin/providers/${encodeURIComponent(providerId)}/image`,
+      {
+        method: "POST",
+        body: data,
+        credentials: "same-origin",
+        cache: "no-store",
+      }
+    );
+
+    const result = await response.json().catch(() => null);
+    if (!response.ok || result?.success !== true) {
+      throw new Error(
+        result?.message ||
+        result?.error ||
+        `Image upload failed (HTTP ${response.status}).`
+      );
+    }
+
+    return result;
   }
 
   async function submitEdit(event) {
@@ -229,30 +311,95 @@ export default function ProvidersTable() {
       setEditError("Enter a valid email address.");
       return;
     }
+    const websiteInput = editForm.website.trim();
+    let website = null;
+    if (websiteInput) {
+      try {
+        const parsed = new URL(websiteInput);
+        if (!["http:", "https:"].includes(parsed.protocol)) {
+          throw new Error("Unsupported URL protocol");
+        }
+        website = parsed.href;
+      } catch {
+        setEditError("Enter a valid website URL starting with https:// or http://.");
+        return;
+      }
+    }
+
+    const latitudeInput = editForm.latitude.trim();
+    const longitudeInput = editForm.longitude.trim();
+    if (Boolean(latitudeInput) !== Boolean(longitudeInput)) {
+      setEditError("Enter both latitude and longitude, or leave both blank.");
+      return;
+    }
+    const latitude = latitudeInput === "" ? null : Number(latitudeInput);
+    const longitude = longitudeInput === "" ? null : Number(longitudeInput);
+    if (
+      (latitude !== null && (!Number.isFinite(latitude) || latitude < -90 || latitude > 90)) ||
+      (longitude !== null && (!Number.isFinite(longitude) || longitude < -180 || longitude > 180))
+    ) {
+      setEditError("Latitude must be between -90 and 90, and longitude between -180 and 180.");
+      return;
+    }
+
     setEditError("");
     setEditSaving(true);
+    let currentPhase = "details";
+    let detailsSavedThisAttempt = editDetailsSaved;
     try {
-      // Only send fields supported by the established provider form.
       const data = {
         name,
         specialty,
         bio: editForm.bio.trim() || null,
         ...(email ? { email } : {}),
         ...(phone ? { phone } : {}),
+        address: editForm.address.trim() || null,
+        description: editForm.description.trim() || null,
+        website,
+        latitude,
+        longitude,
       };
-      await pinnorAdminMutation({
-        resource: "providers",
-        method: "PATCH",
-        id: String(editingProvider.id),
-        data,
-      });
-      const savedName = name;
+      // On upload retry, do not repeat an already successful details update.
+      if (!editDetailsSaved) {
+        setEditPhase("details");
+        await pinnorAdminMutation({
+          resource: "providers",
+          method: "PATCH",
+          id: String(editingProvider.id),
+          data,
+        });
+        setEditDetailsSaved(true);
+        detailsSavedThisAttempt = true;
+      }
+
+      if (editImageFile) {
+        currentPhase = "image";
+        setEditPhase("image");
+        await uploadEditImage(String(editingProvider.id), editImageFile);
+      }
+
+      setEditPhase("");
       setEditingProvider(null);
-      setActionSuccess(`Provider "${savedName}" updated successfully.`);
-      await refresh();
+      setEditImageFile(null);
+      setEditImagePreview("");
+      setEditDetailsSaved(false);
+      setActionSuccess(
+        `Provider "${name}" updated successfully${editImageFile ? " with profile picture" : ""}.`
+      );
+      try { await refresh(); } catch { /* Data was saved; allow a manual refresh. */ }
     } catch (error) {
-      setEditError(error?.message || "Unable to update provider.");
+      if (currentPhase === "image" && detailsSavedThisAttempt) {
+        setEditError(
+          `Provider details were saved, but the picture upload failed: ${error?.message || "Unknown error."} ` +
+          "You can retry saving to upload the picture without repeating the details update."
+        );
+        // Refresh the table while keeping the modal and selected image available for retry.
+        try { await refresh(); } catch { /* Do not hide upload error. */ }
+      } else {
+        setEditError(error?.message || "Unable to update provider.");
+      }
     } finally {
+      setEditPhase("");
       setEditSaving(false);
     }
   }
@@ -417,11 +564,10 @@ export default function ProvidersTable() {
               key={tab.id}
               type="button"
               onClick={() => setActiveTab(tab.id)}
-              className={`min-w-[132px] rounded-[14px] px-5 py-3 text-[15px] font-semibold transition ${
-                active
+              className={`min-w-[132px] rounded-[14px] px-5 py-3 text-[15px] font-semibold transition ${active
                   ? "bg-[#d8f7e4] text-[#08a94c] underline decoration-2 underline-offset-2"
                   : "bg-transparent text-[#2d2d2d]"
-              }`}
+                }`}
             >
               {tab.label}
             </button>
@@ -513,40 +659,40 @@ export default function ProvidersTable() {
                     {item.facility ? (
                       <span className="text-[12px] text-[#777]"></span>
                     ) : (
-                    <div className="flex flex-col items-start gap-1">
-                    <button
-                      type="button"
-                      onClick={() => requestEdit(item)}
-                      disabled={deletingId !== null || editSaving || liveLoading || statusBusyId !== null || providerStatusToConfirm !== null}
-                      aria-label={`Edit provider ${item.name}`}
-                      className="inline-flex items-center gap-1 rounded-md px-2 py-2 text-[12px] font-semibold text-[#0cad4a] hover:bg-[#e8f9ee] disabled:opacity-50"
-                    >
-                      <Pencil className="size-4" />
-                      Edit
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => requestProviderStatusChange(item)}
-                      disabled={deletingId !== null || editSaving || liveLoading || statusBusyId !== null || providerStatusToConfirm !== null}
-                      aria-label={`${isProviderActive(item.status) ? "Deactivate" : "Activate"} provider ${item.name}`}
-                      className="inline-flex items-center gap-1 rounded-md px-2 py-2 text-[12px] font-semibold text-[#666] hover:bg-[#f1f7f3] disabled:opacity-50"
-                    >
-                      <Power className="size-4" />
-                      {statusBusyId === item.id
-                        ? "Updating..."
-                        : isProviderActive(item.status) ? "Deactivate" : "Activate"}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => requestDelete(item)}
-                      disabled={deletingId !== null || editSaving || liveLoading || statusBusyId !== null || providerStatusToConfirm !== null}
-                      aria-label={`Delete provider ${item.name}`}
-                      className="inline-flex items-center gap-1 rounded-md px-2 py-2 text-[12px] font-semibold text-red-600 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      <Trash2 className="size-4" />
-                      {deletingId === item.id ? "Deleting..." : "Delete"}
-                    </button>
-                    </div>
+                      <div className="flex flex-col items-start gap-1">
+                        <button
+                          type="button"
+                          onClick={() => requestEdit(item)}
+                          disabled={deletingId !== null || editSaving || liveLoading || statusBusyId !== null || providerStatusToConfirm !== null}
+                          aria-label={`Edit provider ${item.name}`}
+                          className="inline-flex items-center gap-1 rounded-md px-2 py-2 text-[12px] font-semibold text-[#0cad4a] hover:bg-[#e8f9ee] disabled:opacity-50"
+                        >
+                          <Pencil className="size-4" />
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => requestProviderStatusChange(item)}
+                          disabled={deletingId !== null || editSaving || liveLoading || statusBusyId !== null || providerStatusToConfirm !== null}
+                          aria-label={`${isProviderActive(item.status) ? "Deactivate" : "Activate"} provider ${item.name}`}
+                          className="inline-flex items-center gap-1 rounded-md px-2 py-2 text-[12px] font-semibold text-[#666] hover:bg-[#f1f7f3] disabled:opacity-50"
+                        >
+                          <Power className="size-4" />
+                          {statusBusyId === item.id
+                            ? "Updating..."
+                            : isProviderActive(item.status) ? "Deactivate" : "Activate"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => requestDelete(item)}
+                          disabled={deletingId !== null || editSaving || liveLoading || statusBusyId !== null || providerStatusToConfirm !== null}
+                          aria-label={`Delete provider ${item.name}`}
+                          className="inline-flex items-center gap-1 rounded-md px-2 py-2 text-[12px] font-semibold text-red-600 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          <Trash2 className="size-4" />
+                          {deletingId === item.id ? "Deleting..." : "Delete"}
+                        </button>
+                      </div>
                     )}
                   </td>
                 </tr>
@@ -598,9 +744,59 @@ export default function ProvidersTable() {
               </button>
             </div>
             <p className="mt-2 text-[13px] text-[#777]">
-              Update the provider's basic information. Location, images and facility associations are not editable here yet.
+              Update provider details, location and profile picture. JPG or PNG, maximum 2 MB.
             </p>
             <form onSubmit={submitEdit} className="mt-6 space-y-4">
+              <div>
+                <label className="mb-2 block text-[14px] font-semibold text-[#333]">
+                  Profile Picture
+                </label>
+                <div className="flex items-center gap-4 rounded-[12px] border border-[#d5e9dc] bg-[#f7fcf9] p-3">
+                  <div className="flex size-[88px] shrink-0 items-center justify-center overflow-hidden rounded-[10px] bg-[#e1f9eb] text-[20px] font-bold text-[#317257]">
+                    {editImagePreview || editingProvider.image ? (
+                      <img
+                        src={editImagePreview || editingProvider.image}
+                        alt={`${editingProvider.name} profile preview`}
+                        className="h-full w-full object-cover object-top"
+                      />
+                    ) : (
+                      getInitials(editingProvider.name)
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <input
+                      ref={editFileInputRef}
+                      type="file"
+                      accept="image/jpeg,image/png,.jpg,.jpeg,.png"
+                      onChange={chooseEditImage}
+                      disabled={editSaving}
+                      className="hidden"
+                      aria-label="Choose provider profile picture"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => editFileInputRef.current?.click()}
+                      disabled={editSaving}
+                      className="rounded-lg border border-[#0cad4a] bg-white px-4 py-2 text-[13px] font-semibold text-[#0cad4a] hover:bg-[#e8f9ee] disabled:opacity-50"
+                    >
+                      {editingProvider.image || editImageFile ? "Change Photo" : "Upload Photo"}
+                    </button>
+                    <p className="mt-2 text-[12px] leading-5 text-[#777]">
+                      {editImageFile ? editImageFile.name : "JPG or PNG (max 2 MB)"}
+                    </p>
+                    {editImageFile && (
+                      <button
+                        type="button"
+                        disabled={editSaving}
+                        onClick={() => { setEditImageFile(null); setEditImagePreview(""); }}
+                        className="mt-1 text-[12px] font-medium text-red-600 hover:underline disabled:opacity-50"
+                      >
+                        Discard selected photo
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
               {[
                 { key: "name", label: "Provider name", required: true },
                 { key: "specialty", label: "Specialty", required: true },
@@ -636,6 +832,57 @@ export default function ProvidersTable() {
                   className="w-full rounded-[10px] border border-[#cecece] p-4 text-[14px] text-[#333] outline-none focus:border-[#0cad4a] disabled:opacity-50"
                 />
               </div>
+              <div className="border-t border-[#e5e5e5] pt-5">
+                <h3 className="mb-4 text-[16px] font-bold text-[#222]">Contact &amp; Location</h3>
+                <div className="space-y-4">
+                  {[
+                    { key: "address", label: "Full address", placeholder: "Street, city, state, Nigeria" },
+                    { key: "website", label: "Website (optional)", placeholder: "https://example.com", type: "url" },
+                    { key: "latitude", label: "Latitude (optional)", placeholder: "6.5244", type: "number", min: -90, max: 90, step: "any" },
+                    { key: "longitude", label: "Longitude (optional)", placeholder: "3.3792", type: "number", min: -180, max: 180, step: "any" },
+                  ].map((field) => (
+                    <div key={field.key}>
+                      <label htmlFor={`edit-${field.key}`} className="mb-2 block text-[14px] font-semibold text-[#333]">
+                        {field.label}
+                      </label>
+                      <input
+                        id={`edit-${field.key}`}
+                        type={field.type || "text"}
+                        placeholder={field.placeholder}
+                        min={field.min}
+                        max={field.max}
+                        step={field.step}
+                        value={editForm[field.key]}
+                        onChange={(event) => setEditForm((current) => ({ ...current, [field.key]: event.target.value }))}
+                        disabled={editSaving}
+                        className="h-[48px] w-full rounded-[10px] border border-[#cecece] bg-white px-4 text-[14px] text-[#333] outline-none focus:border-[#0cad4a] disabled:opacity-50"
+                      />
+                    </div>
+                  ))}
+                  <div>
+                    <label htmlFor="edit-description" className="mb-2 block text-[14px] font-semibold text-[#333]">
+                      Additional description
+                    </label>
+                    <textarea
+                      id="edit-description"
+                      rows={3}
+                      maxLength={2000}
+                      value={editForm.description}
+                      onChange={(event) => setEditForm((current) => ({ ...current, description: event.target.value }))}
+                      disabled={editSaving}
+                      className="w-full rounded-[10px] border border-[#cecece] p-4 text-[14px] text-[#333] outline-none focus:border-[#0cad4a] disabled:opacity-50"
+                    />
+                  </div>
+                  <p className="text-[12px] leading-5 text-[#777]">
+                    Coordinates are optional and must identify the provider's actual location. Both coordinates are required if either is entered.
+                  </p>
+                </div>
+              </div>
+              {editDetailsSaved && (
+                <p className="rounded-lg border border-[#d5e9dc] bg-[#f7fcf9] p-3 text-[12px] text-[#27683e]">
+                  Provider details have been saved. This retry only uploads the selected picture; to change other details, reopen Edit afterward.
+                </p>
+              )}
               {editError && (
                 <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-[13px] text-red-700">
                   {editError}
@@ -655,7 +902,9 @@ export default function ProvidersTable() {
                   disabled={editSaving}
                   className="min-h-[46px] rounded-full bg-[#0cad4a] px-6 text-[14px] font-semibold text-white hover:bg-[#099a42] disabled:opacity-50"
                 >
-                  {editSaving ? "Saving..." : "Save Changes"}
+                  {editSaving
+                    ? editPhase === "image" ? "Uploading Photo..." : "Saving..."
+                    : editDetailsSaved ? "Retry Photo Upload" : "Save Changes"}
                 </button>
               </div>
             </form>
